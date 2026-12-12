@@ -1444,8 +1444,12 @@ function opsOnAuthFail(code, fn, text, rerun, reject) {
     else reject(opsAuthError(code, fn, text, saved));
   });
 }
-function opsForgetKey() { opsSetKey(''); snapClear(); App.pageCache = {}; }
 /* ---------- server calls (v0.3.0: every call is timed; Settings shows the log) ---------- */
+/** 12 Dec 2026: trailing debounce for search boxes (keeps this/args); local search + big list redraw run once per pause, not per key */
+function debounce(fn, ms) {
+  var t = null;
+  return function () { var self = this, a = arguments; clearTimeout(t); t = setTimeout(function () { t = null; fn.apply(self, a); }, ms); };
+}
 function nowMs() { return (window.performance && performance.now) ? performance.now() : Date.now(); }
 function rawCall(fn, args, label) {
   var t0 = nowMs();
@@ -2342,14 +2346,14 @@ function rcJoinPanel() {
 }
 function rcBindJoin() {
   var q = $('#rc-jq');
-  q.oninput = function () {
+  q.oninput = debounce(function () {
     var v = q.value.trim();
     var res = v ? searchLocal(v, true).slice(0, 12) : [];
     $('#rc-jres').innerHTML = res.length ? '<div class="results">' + res.map(function (s) {
       return '<button type="button" data-pick="' + esc(s.student_id) + '">' + esc(s.name) + ' <small>' + esc(s.student_id) + ' \u00B7 ' + esc(s.level || '') + ' \u00B7 ' + esc(stLabel(s.status)) + (s.aliases ? ' \u00B7 ' + esc(s.aliases) : '') + '</small></button>';
     }).join('') + '</div>' : (v ? '<p class="muted">No match.</p>' : '');
     $$('[data-pick]', $('#rc-jres')).forEach(function (b) { b.onclick = function () { rcJoinForm(b.getAttribute('data-pick')); }; });
-  };
+  }, 120);
 }
 function rcJoinForm(sid) {
   $('#rc-jres').innerHTML = '';
@@ -2550,7 +2554,7 @@ function stBindList() {
         (s.is_new ? ' <span class="b info">New</span>' : '') + (s.aliases ? '<br><small>' + esc(s.aliases) + '</small>' : '') + '</li>';
     }).join('') + '</ul>' : '<p class="muted">No match. <a href="' + hashOf('signup', { back: 'students', name: v }) + '">Sign up \u201C' + esc(v) + '\u201D as a new student</a></p>');
   };
-  q.oninput = draw; f.onchange = draw;
+  q.oninput = debounce(draw, 120); f.onchange = draw;
   q.onkeydown = function (e) { if (e.key === 'Enter') { var r = searchLocal(q.value, true).filter(function (s) { return stFilterMatch(s, f.value); }); if (r.length) go('student', { id: r[0].student_id }); } };
   draw();
 }
@@ -3065,11 +3069,6 @@ function suSubmit() {
 /* ---------------- Makeups ----------------
  * v0.3.6: the Makeups page is gone. #makeups opens Renewals (owed makeups per student are listed there);
  * #makeups?student=X opens that student's page, where makeups are booked, linked and edited (dialogs below). */
-function mkPickStudent() {
-  return modal({ title: 'Choose a student', ok: 'Next', body: studentOptionsDatalist('mk-dl') + '<label class="f wide">Student<input list="mk-dl" name="student" placeholder="Type a name\u2026"></label>',
-    validate: function (d) { if (!parseStudentPick(d.student)) return 'Pick a student from the list'; } })
-    .then(function (d) { return d ? parseStudentPick(d.student) : null; });
-}
 
 /**
  * One makeup form for every entry point (makeups page, student profile).
@@ -3936,7 +3935,6 @@ var OV_GBG = ['#fff7e6', '#e6fbff', '#f5ecff', '#e9fbef', '#fdeeee', '#eaf1ff', 
 var OV_PROG = { tuition: 'Maths', algo_gd: 'Coding (GD)', algo_vp: 'Coding (VP)' };
 function ovWd(d) { return OV_WD[(new Date(d + 'T00:00:00Z').getUTCDay() + 6) % 7]; }
 function ovDm(d) { return +d.slice(8) + '/' + +d.slice(5, 7); }
-function ovDw(d) { return OV_WDN[ovWd(d)] + ' ' + ovDm(d); }
 function ovDmL(d) { return +d.slice(8) + ' ' + OV_MON[+d.slice(5, 7) - 1]; }
 function ovOwes(m) { return m.m === 'A' && !(m.lk && m.lk.length) && !m.nn; }
 /* v0.3.8 (Kyle, 15 Oct): one mark per lesson, no dates in cells, five looks by colour:
@@ -4020,7 +4018,7 @@ function ovRoute(root, ctx) {
       grid();
     };
     [['ov-day', 'day'], ['ov-teacher', 'teacher'], ['ov-level', 'level'], ['ov-prog', 'prog']].forEach(function (x) { $('#' + x[0]).onchange = function () { setF(x[1], this.value); }; });
-    $('#ov-q').oninput = function () { OV_Q = this.value; grid(); };
+    $('#ov-q').oninput = debounce(function () { OV_Q = this.value; grid(); }, 120);
     var grid = function () {
       var q = OV_Q.trim().toLowerCase();
       var B = T.weeks.map(function (w) { return { key: 'W' + w.w, label: 'W' + w.w, sub: ovDmL(w.start).replace(/ \w+$/, '') + '\u2013' + ovDmL(w.end), start: w.start, end: w.end }; });
