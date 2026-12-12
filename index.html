@@ -721,7 +721,7 @@ function notSaved_(e) { return (e && e.ops && e.ops.maybe_saved) ? 'Unsure if sa
 <script>
 /* ===== SAM Novena Ops client core (v0.3.0; renamed v0.3.2): helpers, server calls (+ timings), page cache, hash router, top menu ===== */
 'use strict';
-(window.OPS_FILES = window.OPS_FILES || {})['App'] = 'v0.3.23'; // OPS_BUILD App v0.3.19 (the server checks this line, not the comment)
+(window.OPS_FILES = window.OPS_FILES || {})['App'] = 'v0.3.26'; // OPS_BUILD App v0.3.19 (the server checks this line, not the comment)
 var App = {
   ver: 'v0.3.14',
   mode: window.OPS_MODE || 'webapp',
@@ -1608,7 +1608,7 @@ function refreshBoot() {
 /** v0.3.2: footer on every page = "SAM Novena Ops \u00B7 v0.3.2" (+ data-health warning, from the server) \u2026 "Developed by Kyle Teh" in the corner. */
 var APP_NAME = 'SAM Novena Ops';
 /* v0.3.9: the stamp each file must carry under this server version (unchanged files keep their release) */
-var OPS_FILE_EXPECT = { 'v0.3.20': { App: 'v0.3.19', PagesA: 'v0.3.18', PagesB: 'v0.3.12', PagesC: 'v0.3.17' }, 'v0.3.17': { App: 'v0.3.17', PagesA: 'v0.3.13', PagesB: 'v0.3.12', PagesC: 'v0.3.17' }, 'v0.3.16': { App: 'v0.3.16', PagesA: 'v0.3.13', PagesB: 'v0.3.12', PagesC: 'v0.3.16' }, 'v0.3.15': { App: 'v0.3.15', PagesA: 'v0.3.13', PagesB: 'v0.3.12', PagesC: 'v0.3.15' }, 'v0.3.14': { App: 'v0.3.14', PagesA: 'v0.3.13', PagesB: 'v0.3.12', PagesC: 'v0.3.14' }, 'v0.3.13': { App: 'v0.3.13', PagesA: 'v0.3.13', PagesB: 'v0.3.12', PagesC: 'v0.3.13' }, 'v0.3.12': { App: 'v0.3.12', PagesA: 'v0.3.12', PagesB: 'v0.3.12', PagesC: 'v0.3.12' }, 'v0.3.11': { App: 'v0.3.11', PagesA: 'v0.3.9', PagesB: 'v0.3.8', PagesC: 'v0.3.11' }, 'v0.3.10': { App: 'v0.3.10', PagesA: 'v0.3.9', PagesB: 'v0.3.8', PagesC: 'v0.3.10' }, 'v0.3.9': { App: 'v0.3.9', PagesA: 'v0.3.9', PagesB: 'v0.3.8', PagesC: 'v0.3.9' } };
+var OPS_FILE_EXPECT = { 'v0.3.26': { App: 'v0.3.26', PagesA: 'v0.3.26', PagesB: 'v0.3.22', PagesC: 'v0.3.26' }, 'v0.3.20': { App: 'v0.3.19', PagesA: 'v0.3.18', PagesB: 'v0.3.12', PagesC: 'v0.3.17' }, 'v0.3.17': { App: 'v0.3.17', PagesA: 'v0.3.13', PagesB: 'v0.3.12', PagesC: 'v0.3.17' }, 'v0.3.16': { App: 'v0.3.16', PagesA: 'v0.3.13', PagesB: 'v0.3.12', PagesC: 'v0.3.16' }, 'v0.3.15': { App: 'v0.3.15', PagesA: 'v0.3.13', PagesB: 'v0.3.12', PagesC: 'v0.3.15' }, 'v0.3.14': { App: 'v0.3.14', PagesA: 'v0.3.13', PagesB: 'v0.3.12', PagesC: 'v0.3.14' }, 'v0.3.13': { App: 'v0.3.13', PagesA: 'v0.3.13', PagesB: 'v0.3.12', PagesC: 'v0.3.13' }, 'v0.3.12': { App: 'v0.3.12', PagesA: 'v0.3.12', PagesB: 'v0.3.12', PagesC: 'v0.3.12' }, 'v0.3.11': { App: 'v0.3.11', PagesA: 'v0.3.9', PagesB: 'v0.3.8', PagesC: 'v0.3.11' }, 'v0.3.10': { App: 'v0.3.10', PagesA: 'v0.3.9', PagesB: 'v0.3.8', PagesC: 'v0.3.10' }, 'v0.3.9': { App: 'v0.3.9', PagesA: 'v0.3.9', PagesB: 'v0.3.8', PagesC: 'v0.3.9' } };
 /** Pure (tested): is file f with stamp have current under server version ver? */
 function fileCurrent(have, ver, f) {
   if (!have) return false;
@@ -1766,7 +1766,7 @@ App.start = function () {
 </script>
 
   <script>
-(window.OPS_FILES = window.OPS_FILES || {})['PagesA'] = 'v0.3.18'; // OPS_BUILD PagesA v0.3.18 (the server checks this line, not the comment)
+(window.OPS_FILES = window.OPS_FILES || {})['PagesA'] = 'v0.3.26'; // OPS_BUILD PagesA v0.3.18 (the server checks this line, not the comment)
 /* ===== Pages A: Home \u00B7 Roll call \u00B7 Students \u00B7 Student profile \u00B7 Sign up ===== */
 
 /* ---------------- Home: only today's work ---------------- */
@@ -2064,11 +2064,20 @@ function rcInitMark(row) {
     package_credit: e.package_credit !== undefined && e.package_credit !== '' ? e.package_credit : '',
     makeup_h: e.makeup_h !== undefined ? e.makeup_h : '', makeup_of_event_id: e.makeup_of_event_id || '',
     notes: '', absence_reason: e.absence_reason || '',
-    join_reason: row.join_reason || e.join_reason || '', dirty: !row.event && !row.expected, makeupTouched: false,
+    join_reason: row.join_reason || e.join_reason || '', dirty: (!row.event && !row.expected) || rcPlannedToConfirm(row, e), makeupTouched: false,
     leaveTouched: !!e.leave_time, plan_date: man.date, plan_start: man.start, plan_end: man.end, planStartTouched: false, planEndTouched: false, rev: 0
   };
   if (row.duration_unset) { m.dirty = true; m.open = true; }
   return m;
+}
+/** v0.3.26 (Kyle 12 Dec 2026): a planned event (booked makeup / planned lesson) shown as present or makeup for today or an earlier
+ *  session is submitted as shown: it counts as unsaved, so Save roll call confirms it without tapping the row first. Future sessions: never. */
+function rcPlannedToConfirm(row, e) {
+  if (!e || String(e.record_state || '').toLowerCase() !== 'planned') return false;
+  var st = String(e.status || '').toLowerCase();
+  if (st !== 'present' && st !== 'late' && st !== 'makeup') return false;
+  var d = RC && RC.r ? RC.r.date : '';
+  return !!d && d <= todayStr();
 }
 function rcLessonH(row) { return num(row.slot_duration_h) || num(row.lesson_h) || lessonH(row.student_id); }
 function rcShownTimes(row, m) {
@@ -3512,7 +3521,7 @@ function ibAction(it, a, btn, card) {
 </script>
 
   <script>
-(window.OPS_FILES = window.OPS_FILES || {})['PagesC'] = 'v0.3.22'; // OPS_BUILD PagesC v0.3.22 (the server checks this line, not the comment)
+(window.OPS_FILES = window.OPS_FILES || {})['PagesC'] = 'v0.3.26'; // OPS_BUILD PagesC v0.3.22 (the server checks this line, not the comment)
 /* ===== Pages C: Timetable \u00B7 Enquiries \u00B7 Attendance list / Overview / Past students \u00B7 Settings ===== */
 
 /* ---------------- Timetable ---------------- */
@@ -4143,6 +4152,9 @@ function downloadCsv(filename, csv) {
  * Newest first. Reconstructed from CHANGELOG_v030/v031, the README version sections, APPLY notes and the status log;
  * where a detail was not recorded the entry says so. */
 var RELEASE_NOTES = [
+  { v: 'v0.3.26', when: '12 Dec 2026', items: [
+    'Roll call: a planned makeup or lesson that is shown as Present / Makeup is confirmed when you save the roll call, even if you did not tap its row (before, it stayed planned and had to be tapped first). Only for today and earlier sessions.',
+    'The old Apps Script web page is switched off; use this page. Danny\u2019s timetable link is unchanged.'] },
   { v: 'v0.3.22', when: '22 Nov 2026', items: [
     'Package sizes (Kyle 22 Nov): first package 12 (or the signed size); second package = the lessons left in the term in which the first one finished; third and later = the term\u2019s lesson count for the student\u2019s slots. Twice a week: rounds of 12 as before.',
     'Counts read the Lesson_Packages table: a recorded second package (e.g. 5 or 4 lessons) is the number the app uses.',
