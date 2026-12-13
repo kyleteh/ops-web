@@ -2599,7 +2599,7 @@ function stProfileHtml(pf, sc, ctx) {
     (more ? '<details><summary class="muted">More details</summary><dl class="kv">' + more + '</dl></details>' : '') + '</div>';
   h += '<div class="card" id="st-makeups"><h3>Makeups <small>' + fmtH(pf.lesson_h) + ' per lesson</small></h3><div class="row">' + balanceHtml(mk.balance_h, true) +
     '<small>owed ' + fmtH(mk.owed_h) + ' \u2212 made up / booked ' + fmtH(mk.made_up_h) + (mk.scheduled_h ? ' (booked, not yet taken ' + fmtH(mk.scheduled_h) + ')' : '') +
-    (mk.pending_owed_h ? ' \u00B7 planned absences not yet due ' + fmtH(mk.pending_owed_h) + ' (counted when due)' : '') + '</small>' +
+    (mk.pending_owed_h ? ' \u00B7 planned absences not yet due ' + fmtH(mk.pending_owed_h) + ' (counted when due)' : '') + '</small>' + stLapsedHtml(pf) +
     '<span class="right row"><button type="button" class="sm pri" id="st-mk-new">+ Makeup / advance makeup</button></span></div>' +
     (mk.open.length ? '<ul class="list">' + mk.open.map(function (o) {
       return '<li>' + esc(o.event_id) + ' \u00B7 ' + esc(dw(o.date)) + ' ' + esc(o.session_start || '') + ' ' + badge(o.status) + (o.planned ? ' <span class="b info">planned absence</span>' : '') +
@@ -4382,6 +4382,141 @@ function perfTable() {
     Object.keys(by).map(function (k) { return by[k]; })) +
     '<details><summary class="muted">Last ' + rows.length + ' calls</summary>' + table([{ h: 'Time', k: 'at' }, { h: 'Call', k: 'fn' }, { h: 'ms', num: 1, k: 'ms' }, { h: 'OK', f: function (r) { return r.ok ? '\u2713' : '\u2717'; } }], rows) + '</details>';
 }
+
+/* ---------- 待确认 To confirm (Kyle 13 Dec 2026 「以专业的教育行政工作者去处理这些问题」) ----------
+ * Lists (1) past-dated records still "planned" (current / most recent term) and (2) regular lessons on past dates with no
+ * record at all (未点名, from PC_MISSED_FROM). Read-only lookups: getReport + getSessions (existing). The buttons use the
+ * existing write paths only: updateAttendanceEvent / voidRecord (planned rows) and saveRollCall (未点名 rows). */
+var PC_MISSED_FROM = '2026-12-07', PC_MAX_DAYS = 31, PC = { D: null, at: 0 };
+PAGES.confirm = { t: '待确认 To confirm', parent: 'home' };
+function pcToday() { return (App.boot && App.boot.today) || ''; }
+function pcFrom(today) {
+  var ts = termsList().filter(function (t) { return t.from && t.from <= today; }).sort(function (a, b) { return a.from < b.from ? 1 : -1; });
+  return ts.length ? ts[0].from : addDays(today, -90);
+}
+/** Pure (tested): getReport rows + getSessions results -> 待确认 rows */
+function pcRows(repRows, sessList, today) {
+  var rows = [];
+  (repRows || []).forEach(function (r) {
+    if (lc(r.record_state) === 'planned' && r.date < today) rows.push({ kind: 'planned', date: r.date, start: r.session_start, end: r.session_end, teacher: r.teacher, sid: r.student_id, name: r.name, status: lc(r.status), id: r.event_id, notes: r.notes || '' });
+  });
+  (sessList || []).forEach(function (sd) {
+    if (!sd || !(sd.date < today)) return;
+    (sd.sessions || []).forEach(function (s) {
+      if (s.rollcall_state === 'cancelled' || s.effect === 'cancel') return;
+      (s.people || []).forEach(function (p) {
+        if (!p.st && !p.guest) rows.push({ kind: 'missing', date: sd.date, start: s.session_start, end: s.session_end, teacher: s.teacher, sid: p.sid, name: p.name, status: '' });
+      });
+    });
+  });
+  rows.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : a.start < b.start ? -1 : a.start > b.start ? 1 : (a.name < b.name ? -1 : 1); });
+  return rows;
+}
+function pcLoad() {
+  var today = pcToday();
+  if (!today) return Promise.reject(new Error('Not ready yet, try again'));
+  var y = addDays(today, -1), from = pcFrom(today), mf = PC_MISSED_FROM > from ? PC_MISSED_FROM : from, dates = [];
+  for (var d = mf; d <= y && dates.length < PC_MAX_DAYS; d = addDays(d, 1)) dates.push(d);
+  var repP = call('getReport', { from: from, to: y, status: 'all' });
+  var sesP = Promise.all(dates.map(function (x) { return call('getSessions', x); }));
+  return Promise.all([repP, sesP]).then(function (x) {
+    var rows = pcRows(x[0].rows, x[1], today);
+    PC.D = { rows: rows, from: from, to: y, missed_from: mf, today: today }; PC.at = nowMs();
+    return PC.D;
+  });
+}
+function pcOpen(rows) { return rows.filter(function (r) { return !r.done; }).length; }
+function pcRowHtml(r, i) {
+  var tag = r.kind === 'missing' ? '<span class="b warn">未点名</span>' : badge(r.status) + ' <span class="b info">planned</span>';
+  var btns = r.done ? '<b class="ok">\u2713 ' + esc(r.done) + '</b>' :
+    '<span class="row pc-btns"><button type="button" class="sm" data-pc="present" data-i="' + i + '">出席' + (r.status === 'makeup' ? '（补课）' : '') + '</button>' +
+    '<button type="button" class="sm" data-pc="absent" data-i="' + i + '">缺席</button>' +
+    '<button type="button" class="sm" data-pc="cancel" data-i="' + i + '">取消</button></span>';
+  return '<li class="pc-row' + (r.done ? ' muted' : '') + '">' + sLink(r.sid, r.name || studentName(r.sid)) + ' <b>' + esc(r.start || '') + (r.end ? '\u2013' + esc(r.end) : '') + '</b> ' + esc(r.teacher || '') + ' ' + tag +
+    (r.id ? ' <small>' + esc(r.id) + '</small>' : '') + (r.notes ? '<div class="note">' + esc(r.notes) + '</div>' : '') + '<div>' + btns + '</div></li>';
+}
+function pcDraw(root) {
+  var D = PC.D, by = {}, order = [];
+  D.rows.forEach(function (r, i) { if (!by[r.date]) { by[r.date] = []; order.push(r.date); } by[r.date].push(pcRowHtml(r, i)); });
+  var np = D.rows.filter(function (r) { return r.kind === 'planned' && !r.done; }).length, nm = D.rows.filter(function (r) { return r.kind === 'missing' && !r.done; }).length;
+  root.innerHTML = '<div class="card"><h2 style="margin:0">待确认 <small class="muted">' + pcOpen(D.rows) + '</small></h2>' +
+    '<p class="muted" style="margin:6px 0 0">Past records still <b>planned</b> (' + np + ', since ' + esc(dw(D.from)) + ') and regular lessons with <b>no record</b> (未点名 ' + nm + ', since ' + esc(dw(D.missed_from)) + '). ' +
+    'Check WhatsApp / teacher records, then tap 出席 / 缺席 / 取消 for each. 取消 = void a planned record, or record a 未点名 lesson as not held (closure).</p>' +
+    '<div class="row" style="margin-top:6px"><a class="btn sm" href="#home">Back to Home</a> <button type="button" class="sm" id="pc-reload">Reload</button></div></div>' +
+    (order.length ? order.map(function (d) { return '<div class="card"><h3>' + esc(dw(d)) + ' <small class="muted">' + by[d].length + '</small></h3><ul class="list">' + by[d].join('') + '</ul></div>'; }).join('') :
+      '<div class="card"><p>Nothing to confirm \u2713</p></div>');
+}
+function pcDo(root, btn) {
+  var r = PC.D.rows[+btn.getAttribute('data-i')], a = btn.getAttribute('data-pc'), fn, label;
+  if (!r || r.done) return;
+  if (r.kind === 'planned') {
+    if (a === 'cancel') {
+      var why = prompt('取消 ' + r.name + ' ' + r.date + ' ' + r.start + ' (' + r.id + ')\nReason (saved with the void):', '');
+      if (why === null) return;
+      fn = function () { return call('voidRecord', 'Attendance_Events', r.id, why || '待确认: did not happen'); }; label = '取消 (void)';
+    } else if (a === 'present') {
+      var st = r.status === 'makeup' ? 'makeup' : 'present';
+      fn = function () { return call('updateAttendanceEvent', r.id, { status: st, record_state: 'confirmed' }); }; label = '出席';
+    } else {
+      var p = { record_state: 'confirmed' };
+      if (r.status !== 'absent' && r.status !== 'closure') p.status = 'absent';
+      fn = function () { return call('updateAttendanceEvent', r.id, p); }; label = '缺席';
+    }
+  } else {
+    var mark = { student_id: r.sid, session_start: r.start };
+    if (a === 'cancel') {
+      var owe = prompt(r.name + ' ' + r.date + ' ' + r.start + ': lesson not held (closure).\nMakeup owed? 1 = yes, 0 = no (e.g. centre holiday)', '0');
+      if (owe === null) return;
+      mark.status = 'closure'; if (String(owe).trim() !== '1') mark.makeup_owed_h = 0; label = '取消 (closure)';
+    } else { mark.status = a; label = a === 'present' ? '出席' : '缺席'; }
+    fn = function () { return call('saveRollCall', { date: r.date, session_start: r.start, teacher: r.teacher, marks: [mark] }); };
+  }
+  act(btn, fn, label + ' \u00B7 ' + r.name + ' ' + r.date).then(function () { r.done = label; pcDraw(root); }, function () {});
+}
+App.routes.confirm = function (root, ctx) {
+  root.onclick = function (ev) {
+    var b = ev.target && ev.target.closest ? ev.target.closest('button[data-pc]') : null;
+    if (b) { pcDo(root, b); return; }
+    if (ev.target && ev.target.id === 'pc-reload') { root.innerHTML = '<div class="loading">Loading\u2026</div>'; load(pcLoad()).then(function () { if (ctx.alive()) pcDraw(root); }); }
+  };
+  var go = function () { return load(pcLoad()).then(function () { if (ctx.alive()) pcDraw(root); }); };
+  return App.boot ? go() : refreshBoot().then(go);
+};
+/** Home: 待确认 N button in the quick links (today only; lookup runs after Home is drawn, re-used for 5 minutes) */
+var pcHome0 = App.routes.home;
+App.routes.home = function (root, ctx) {
+  var p = pcHome0(root, ctx);
+  Promise.resolve(p).then(function () {
+    if (!ctx.alive() || ctx.params.date) return;
+    var q = document.getElementById('home-quick');
+    if (!q || document.getElementById('home-pc')) return;
+    var a = document.createElement('a'); a.className = 'btn'; a.id = 'home-pc'; a.href = '#confirm';
+    a.innerHTML = '待确认 <span class="nb-in">\u2026</span>'; q.appendChild(a);
+    var show = function (D) { var n = pcOpen(D.rows); a.innerHTML = '待确认 <span class="nb' + (n ? '' : '-in') + '">' + n + '</span>'; };
+    if (PC.D && PC.D.today === pcToday() && nowMs() - PC.at < 300000) show(PC.D);
+    else pcLoad().then(function (D) { if (document.body.contains(a)) show(D); }, function () { a.innerHTML = '待确认'; });
+  });
+  return p;
+};
+/** Student page: absences that lapsed under the week rule (server list from v0.3.27, else worked out from the events) */
+function stLapsed(pf) {
+  var mk = pf.makeup || {};
+  if (mk.lapsed) return mk.lapsed;
+  var skip = {}; (mk.open || []).concat(mk.prepaid || []).forEach(function (o) { skip[o.event_id] = 1; });
+  (pf.events || []).forEach(function (e) { String(e.makeup_of_event_id || '').split(/[;,\s]+/).forEach(function (x) { if (x) skip[x] = 1; }); }); // made up (even if booked) -> not lapsed
+  var today = pf.today || pcToday();
+  return (pf.events || []).filter(function (e) {
+    var st = lc(e.status);
+    return (st === 'absent' || st === 'closure') && num(e.makeup_owed_h) > 0 && lc(e.record_state) !== 'planned' && String(e.date) < today && !skip[e.event_id] &&
+      !/done|not_required|waived|not_tracked|none|forfeit/.test(lc(e.makeup_status));
+  }).map(function (e) { return { event_id: e.event_id, date: e.date, session_start: e.session_start, lapsed_h: num(e.makeup_owed_h), makeup_status: e.makeup_status }; });
+}
+function stLapsedHtml(pf) {
+  var L = stLapsed(pf);
+  if (!L.length) return '';
+  return ' <span class="b warn" title="Absences not made up in their own week (week rule): no longer owed, but they were never made up">过期未补 ' + L.length + '</span>' +
+    '<div class="note" style="flex-basis:100%">过期未补（周规则，不再欠补）: ' + esc(L.map(function (x) { return x.event_id + ' ' + dw(x.date) + ' ' + (x.session_start || '') + ' ' + fmtH(x.lapsed_h); }).join(' \u00B7 ')) + '</div>';
+}
 </script>
 <style>
 /* v0.3.17 Overview compact header (Kyle 30 Oct 2026): overrides Index.html #ov-root rules. Filters / legend / summary
@@ -4407,6 +4542,16 @@ function perfTable() {
   #ov-root .ov-legend .k.muted { display:none; }
   #ov-root .ov-gw { max-height:calc(100vh - 56px); max-height:calc(100dvh - 56px); }
 }
+
+  /* Kyle 13 Dec 2026: every button / tap target at least 44px (mobile) */
+  button, .btn, input[type="button"], input[type="submit"], select, input[type="date"], input[type="time"], input[type="text"], input[type="number"], input[type="search"] { min-height: 44px; }
+  .btn.sm, button.sm { min-height: 44px; padding: 8px 12px; }
+  #mainnav .ngb, #mainnav a { min-height: 44px; display: inline-flex; align-items: center; }
+  input[type="checkbox"], input[type="radio"] { min-width: 22px; min-height: 22px; }
+  label:has(> input[type="checkbox"]), label:has(> input[type="radio"]) { min-height: 44px; display: inline-flex; align-items: center; gap: 6px; }
+  .ttg .klass-foot .btn { min-height: 44px; padding: 8px 12px; }
+  .pc-btns { gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+  .pc-btns button { min-width: 64px; }
 </style>
 
   <script>App.start();</script>
