@@ -1783,7 +1783,7 @@ App.routes.home = function (root, ctx) {
     var day = h.date, isToday = day === h.today, c = h.counts;
     setTodo(c.todo); setRenewBadge(c.renewals_due);
     var html = '<div class="card row hd"><div class="grow"><h2 style="margin:0">' + (isToday ? 'Today \u00B7 ' : '') + esc(dayLabel(day)) +
-      ' <small class="muted">' + esc(h.term_week || '') + '</small></h2></div>' +
+      ' <small class="muted">' + esc(h.term_week || '') + '</small>' + (h.term_week ? '' : ' <span class="b warn" title="No Term_Calendar week covers this date (holiday, or the new term is not entered yet). Term reports and Overview do not count it.">Outside term</span>') + '</h2></div>' +
       '<input type="date" id="home-date" value="' + esc(day) + '" aria-label="Date">' + (isToday ? '' : '<a class="btn sm" href="#home">Back to today</a>') +
       '<a class="btn sm" href="' + hashOf('timetable', {}) + '">Timetable</a></div>';
     // v0.3.6 quick links: the next things to do today, one tap each
@@ -1968,7 +1968,7 @@ App.routes.rollcall = function (root, ctx) {
   var sessP = call('getSessions', d), rosterP = inSession ? call('getRoster', d, p.start, p.teacher || '') : null; // both in parallel
   return load(sessP).then(function (sd) {
     if (!ctx.alive()) return;
-    $('#rc-wd').textContent = WD_LONG[sd.weekday] + ' ' + (sd.term_week || '') + (sd.exceptions.length ? ' \u00B7 exceptions: ' + sd.exceptions.map(function (x) { return x.title; }).join(' / ') : '');
+    $('#rc-wd').textContent = WD_LONG[sd.weekday] + ' ' + (sd.term_week || '\u00B7 outside every term (holiday, or Term_Calendar not entered yet)') + (sd.exceptions.length ? ' \u00B7 exceptions: ' + sd.exceptions.map(function (x) { return x.title; }).join(' / ') : '');
     var box = $('#rc-sessions');
     var link = function (s) { var q = { date: d, start: s.session_start, teacher: s.teacher }; if (p.back && inSession) { q.back = p.back; q.sid = p.sid; } return hashOf('rollcall', q); };
     if (!sd.sessions.length) box.innerHTML = '<span class="muted">No lessons on this day. Open an ad-hoc session below.</span>';
