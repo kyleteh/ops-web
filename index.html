@@ -4554,6 +4554,336 @@ function stLapsedHtml(pf) {
   .pc-btns button { min-width: 64px; }
 </style>
 
+<style>
+  #qc h3 { margin: 0 0 6px; }
+  .qc-pin { border: 2px solid var(--bad, #dc2626); border-radius: 10px; padding: 8px; margin-bottom: 10px; background: #fff7f7; }
+  .qc-card { border: 1px solid #e5e7eb; border-left: 5px solid var(--tc, #94a3b8); border-radius: 10px; padding: 8px 10px; margin: 8px 0; background: #fff; }
+  .qc-card.qc-ok { background: var(--ok-bg, #f0fdf4); }
+  .qc-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+  .qc-chip { min-height: 44px; padding: 8px 14px; border-radius: 999px; border: 2px solid #cbd2dc; background: #fff; font-size: 15px; color: var(--ink, #111); cursor: pointer; display: inline-flex; align-items: center; }
+  span.qc-chip { cursor: default; opacity: .75; }
+  .qc-chip.qc-present { border-color: #16a34a; color: #14532d; background: #f0fdf4; }
+  .qc-chip.qc-makeup { border-color: #2563eb; color: #1e3a8a; background: #eff6ff; }
+  .qc-chip.qc-absent { border-color: #dc2626; color: #fff; background: #dc2626; font-weight: 600; }
+  .qc-chip.qc-leave { border-color: #d97706; color: #78350f; background: #fffbeb; }
+  .qc-chip.qc-closure, .qc-chip.qc-void { border-color: #6b7280; color: #fff; background: #6b7280; }
+  .qc-chip.qc-chg { box-shadow: 0 0 0 3px rgba(220,38,38,.25); }
+  .qc-go { width: 100%; min-height: 48px; font-size: 16px; margin-top: 6px; }
+  .qc-acts { flex-wrap: wrap; gap: 6px; } .qc-acts .qc-go { flex: 1 1 220px; } .qc-acts button { min-height: 48px; }
+  .qc-more { min-height: 44px; display: inline-flex; align-items: center; }
+  .qc-state { margin-top: 6px; font-weight: 600; } .qc-state.ok { color: #15803d; } .qc-state.bad { color: #b91c1c; }
+  .pc-dayall { min-height: 44px; }
+</style>
+<script>
+/* ---------- 一键点名 Quick roll call + 待确认 batch (Kyle 13 Dec 2026 16:44 「要符合使用方便」; no version change, still v0.3.26) ----------
+ * Kyle confirms a class on the day, one class at a time, on his phone. Home now shows every class of the day (and the
+ * latest classes not finished on earlier days, pinned on top) with the names already pre-selected: no record -> 出席,
+ * planned leave -> 请假, planned makeup -> 补课. Nothing is saved until he taps 确认 for that class (no auto attendance).
+ * Tap a name to change it (exceptions only). Existing write paths only: saveRollCall (new marks / changed planned rows),
+ * updateAttendanceEvent record_state=confirmed (planned rows kept as recorded), voidRecord (待确认: did not happen). */
+var QC = { cards: {}, seq: 0 };
+var QC_LABEL = { present: '出席', absent: '缺席', leave: '请假', makeup: '补课', closure: '停课', void: '作废', done: '已记' };
+var QC_ICON = { present: '\u2713 ', absent: '\u2717 ', leave: '假 ', makeup: '补 ', closure: '停 ', void: '\u2205 ' };
+/** Pure (tested): roster -> items still to confirm (kind new | planned) + already saved (done) */
+function qcItems(r, today) {
+  var out = [], d = r.date;
+  (r.rows || []).forEach(function (row) {
+    var e = row.event, sid = row.student_id;
+    if (row.effect === 'cancel' && !e) return;
+    if (rcIsSusp(row, null)) return;
+    var it = { sid: sid, name: row.name || studentName(sid), row: row, ev: e || null };
+    if (!e) { if (!row.expected) return; it.kind = 'new'; it.def = 'present'; it.cyc = ['present', 'absent']; }
+    else if (lc(e.record_state) === 'planned' && d <= today) {
+      var st = lc(e.status); it.kind = 'planned'; it.orig = st;
+      it.def = st === 'absent' ? 'leave' : st === 'closure' ? 'closure' : st === 'makeup' ? 'makeup' : st === 'late' ? 'present' : st;
+      it.cyc = it.def === 'leave' ? ['leave', 'present'] : it.def === 'closure' ? ['closure', 'present'] : [it.def, 'absent'];
+    } else { it.kind = 'done'; it.def = lc(e.status) === 'absent' && e.planned_absence ? 'leave' : lc(e.status); it.cyc = [it.def]; }
+    out.push(it);
+  });
+  return out;
+}
+function qcOpenN(items) { return items.filter(function (i) { return i.kind !== 'done'; }).length; }
+/** Pure (tested): items + choices -> {roll: saveRollCall payload | null, confirm: [event ids kept as recorded]} */
+function qcPlan(r, items, ch) {
+  var marks = [], confirm = [];
+  items.forEach(function (it) {
+    if (it.kind === 'done') return;
+    var c = ch[it.sid] || it.def;
+    if (it.kind === 'planned' && c === it.def) { confirm.push(it.ev.event_id); return; }
+    var st = c === 'leave' ? 'absent' : c, row = it.row, away = st === 'absent' || st === 'closure';
+    var a = row.slot_start || r.session_start, dur = num(row.slot_duration_h) || rcLessonH(row);
+    var m = { student_id: it.sid, status: st, regular_slot_id: row.regular_slot_id || '', slot_duration_h: row.slot_duration_h,
+      session_start: row.session_start || row.slot_start || r.session_start, join_reason: row.expected ? '' : (row.join_reason || ''),
+      arrive_time: away ? '' : a, leave_time: away ? '' : addHours(a, dur), duration_h: dur };
+    if (it.ev && it.ev.makeup_of_event_id && !away) m.makeup_of_event_id = it.ev.makeup_of_event_id;
+    if (it.ev && away && it.ev.makeup_owed_h !== undefined && it.ev.makeup_owed_h !== '') m.makeup_owed_h = it.ev.makeup_owed_h;
+    marks.push(m);
+  });
+  return { roll: marks.length ? { date: r.date, session_start: r.session_start, session_end: r.session_end, teacher: r.teacher, marks: marks } : null, confirm: confirm };
+}
+/** writes one plan: one saveRollCall, then one updateAttendanceEvent per planned row kept as recorded (in order) */
+function qcRun(plan) {
+  var res = { saved: 0, confirmed: 0, warn: [] }, p = Promise.resolve();
+  if (plan.roll) p = p.then(function () { return call('saveRollCall', plan.roll).then(function (x) { res.saved = x.saved.length; x.saved.forEach(function (s) { if (s.warning) res.warn.push(s.warning); }); }); });
+  plan.confirm.forEach(function (id) { p = p.then(function () { return call('updateAttendanceEvent', id, { record_state: 'confirmed' }).then(function () { res.confirmed++; }); }); });
+  return p.then(function () { wrote(); return res; }, function (e) { wrote(); throw e; });
+}
+function qcSummary(items, ch) {
+  var n = {}; items.forEach(function (it) { if (it.kind === 'done') return; var c = ch[it.sid] || it.def; n[c] = (n[c] || 0) + 1; });
+  return ['present', 'makeup', 'absent', 'leave', 'closure'].filter(function (k) { return n[k]; }).map(function (k) { return n[k] + ' ' + QC_LABEL[k]; }).join(' \u00B7 ');
+}
+function qcChip(it, c, key) {
+  if (it.kind === 'done') return '<span class="qc-chip qc-done" title="已记">' + esc((QC_ICON[it.def] || '') + it.name) + '</span>';
+  var pre = c === it.def ? '' : ' qc-chg';
+  return '<button type="button" class="qc-chip qc-' + c + pre + '" data-qs="' + esc(key + '#' + it.sid) + '" aria-label="' + esc(it.name + ' ' + QC_LABEL[c]) + '">' + esc(QC_ICON[c] + it.name) + '</button>';
+}
+function qcCardHtml(key) {
+  var C = QC.cards[key], r = C.r, open = qcOpenN(C.items);
+  var head = '<div class="row"><b>' + (C.past ? esc(dw(r.date)) + ' ' : '') + esc(r.session_start) + (r.session_end ? '\u2013' + esc(r.session_end) : '') + '</b> ' + tchip(r.teacher) +
+    ' <a class="right qc-more" href="' + hashOf('rollcall', { date: r.date, start: r.session_start, teacher: r.teacher, back: 'home' }) + '">详细点名</a></div>';
+  if (C.done || !open) return '<div class="qc-card qc-ok tsess ' + tcCls(r.teacher) + '" data-qc="' + esc(key) + '">' + head + '<div class="qc-chips">' + C.items.map(function (it) { return qcChip(it, it.def, key); }).join('') + '</div>' +
+    '<div class="qc-state ok">\u2713 已点名' + (C.msg ? ' \u00B7 ' + esc(C.msg) : '') + '</div></div>';
+  return '<div class="qc-card tsess ' + tcCls(r.teacher) + '" data-qc="' + esc(key) + '">' + head + '<div class="qc-chips">' + C.items.map(function (it) { return qcChip(it, C.ch[it.sid] || it.def, key); }).join('') + '</div>' +
+    '<small class="muted">已预选，点名字只改例外（出席 \u2194 缺席）。按确认才会保存。</small>' + (C.err ? '<div class="qc-state bad">' + esc(C.err) + '</div>' : '') +
+    '<button type="button" class="pri qc-go" data-qgo="' + esc(key) + '"' + (C.busy ? ' disabled' : '') + '>' + (C.busy ? '保存中\u2026' : '确认：' + esc(qcSummary(C.items, C.ch))) + '</button></div>';
+}
+function qcRedraw(key) { var el = document.querySelector('[data-qc="' + key.replace(/"/g, '') + '"]'); if (el) el.outerHTML = qcCardHtml(key); }
+function qcAdd(r, past) {
+  var key = r.date + '|' + r.session_start + '|' + r.teacher;
+  QC.cards[key] = { r: r, items: qcItems(r, pcToday() || todayStr()), ch: {}, past: !!past };
+  return key;
+}
+/** read rosters in groups of 10 (runBatch serves at most 12 calls) */
+function qcRosters(list) {
+  var out = [], p = Promise.resolve();
+  for (var i = 0; i < list.length; i += 10) (function (part) {
+    p = p.then(function () { return Promise.all(part.map(function (s) { return call('getRoster', s.date, s.start, s.teacher || '').catch(function () { return null; }); })).then(function (rs) { out = out.concat(rs); }); });
+  })(list.slice(i, i + 10));
+  return p.then(function () { return out; });
+}
+function qcBind(root) {
+  root.addEventListener('click', function (ev) {
+    var t = ev.target && ev.target.closest ? ev.target.closest('[data-qs],[data-qgo]') : null;
+    if (!t) return;
+    if (t.hasAttribute('data-qs')) {
+      var kk = t.getAttribute('data-qs'), j = kk.lastIndexOf('#'), key = kk.slice(0, j), sid = kk.slice(j + 1), C = QC.cards[key];
+      if (!C || C.busy) return;
+      var it = C.items.filter(function (x) { return x.sid === sid; })[0]; if (!it) return;
+      var cur = C.ch[sid] || it.def, nx = it.cyc[(it.cyc.indexOf(cur) + 1) % it.cyc.length];
+      if (nx === it.def) delete C.ch[sid]; else C.ch[sid] = nx;
+      qcRedraw(key); return;
+    }
+    var key2 = t.getAttribute('data-qgo'), C2 = QC.cards[key2];
+    if (!C2 || C2.busy) return;
+    C2.busy = true; C2.err = ''; qcRedraw(key2);
+    qcRun(qcPlan(C2.r, C2.items, C2.ch)).then(function (res) {
+      C2.busy = false; C2.done = true; C2.msg = qcSummary(C2.items, C2.ch);
+      C2.items.forEach(function (it) { if (it.kind !== 'done') { it.def = C2.ch[it.sid] || it.def; it.kind = 'done'; } });
+      qcRedraw(key2); qcCount();
+      toast('已点名 ' + C2.r.session_start + ' ' + C2.r.teacher + ' \u00B7 ' + (res.saved + res.confirmed) + ' 人' + (res.warn.length ? ' \u26A0 ' + res.warn.join('; ') : ''), res.warn.length ? '' : 'ok');
+    }, function (e) {
+      C2.busy = false; C2.err = '没有全部保存：' + errMsg(e) + '。请按「详细点名」核对后再试。';
+      qcRedraw(key2); toast('点名没保存：' + errMsg(e), 'bad');
+    });
+  });
+}
+function qcCount() {
+  var n = 0; Object.keys(QC.cards).forEach(function (k) { var C = QC.cards[k]; if (!C.done && qcOpenN(C.items) && QC.mine.indexOf(k) >= 0) n++; });
+  var h = document.getElementById('qc-n'); if (h) h.textContent = n ? n + ' 节待确认' : '全部点完 \u2713';
+}
+var QC_PAST_MAX = 3;
+/** Home: 一键点名 card right under the quick links (today, or the chosen date if it is today or earlier) */
+var qcHome0 = App.routes.home;
+App.routes.home = function (root, ctx) {
+  var p = qcHome0(root, ctx), my = ++QC.seq;
+  Promise.resolve(p).then(function () {
+    if (!ctx.alive() || my !== QC.seq) return;
+    var today = pcToday() || todayStr(), day = ctx.params.date || today;
+    if (day > today) return;
+    var h = App.pageCache['home:' + (ctx.params.date || '')] || {};
+    var q = document.getElementById('home-quick');
+    if (!q || document.getElementById('qc')) return;
+    var box = document.createElement('div'); box.className = 'card'; box.id = 'qc';
+    box.innerHTML = '<h3>一键点名 <span class="en" id="qc-n">\u2026</span></h3><div id="qc-past"></div><div id="qc-day"><p class="muted">Loading\u2026</p></div>';
+    q.parentNode.insertBefore(box, q.nextSibling);
+    qcBind(box);
+    var past = day === today ? (h.missed || []).slice(0, QC_PAST_MAX).map(function (m) { return { date: m.date, start: m.start, teacher: m.teacher }; }) : [];
+    call('getSessions', day).then(function (sd) {
+      var todayList = (sd.sessions || []).filter(function (s) { return s.effect !== 'cancel' && s.rollcall_state !== 'cancelled'; }).map(function (s) { return { date: day, start: s.session_start, teacher: s.teacher }; });
+      return qcRosters(past.concat(todayList)).then(function (rs) {
+        if (!document.body.contains(box)) return;
+        QC.mine = [];
+        var ph = '', dh = '';
+        rs.forEach(function (r, i) {
+          if (!r) return;
+          var isPast = i < past.length, key = qcAdd(r, isPast);
+          if (isPast && !qcOpenN(QC.cards[key].items)) return;
+          QC.mine.push(key);
+          if (isPast) ph += qcCardHtml(key); else dh += qcCardHtml(key);
+        });
+        var more = (h.missed_total || 0) - past.length;
+        $('#qc-past').innerHTML = ph ? '<div class="qc-pin"><b>\u26A0 之前没点完</b> <small class="muted">（最近 ' + past.length + ' 节' + (more > 0 ? '，另有 ' + more + ' 节在下面 Missed roll calls' : '') + '）</small>' + ph + '</div>' : '';
+        $('#qc-day').innerHTML = dh || '<p class="muted">这天没有固定课。</p>';
+        qcCount();
+      });
+    }).catch(function (e) { var d = $('#qc-day'); if (d) d.innerHTML = '<p class="muted">一键点名读取失败：' + esc(errMsg(e)) + '（可用 Roll call）</p>'; });
+  });
+  return p;
+};
+/** Roll call page: Save also confirms this class's planned leave / closure rows that were not changed (date today or earlier) */
+var rcSave0 = rcSave;
+rcSave = function () {
+  var ids = [];
+  if (RC && RC.r && !RC.saving && RC.r.date <= (pcToday() || todayStr())) RC.rows.forEach(function (row) {
+    var m = RC.marks[row.student_id], e = row.event;
+    if (e && lc(e.record_state) === 'planned' && ['absent', 'closure'].indexOf(lc(e.status)) >= 0 && !(m && m.dirty)) ids.push(e.event_id);
+  });
+  var dirty = RC ? RC.rows.some(function (row) { var m = RC.marks[row.student_id]; return m && m.dirty && m.status; }) : false;
+  if (dirty) rcSave0();
+  if (!ids.length) { if (!dirty) rcSave0(); return; }
+  var p = Promise.resolve(), n = 0;
+  ids.forEach(function (id) { p = p.then(function () { return call('updateAttendanceEvent', id, { record_state: 'confirmed' }).then(function () { n++; }); }); });
+  p.then(function () { wrote(); toast('已确认请假/停课 ' + n + ' 条', 'ok'); if (!dirty) rcReload(); }, function (e) { wrote(); toast('请假确认没保存：' + errMsg(e), 'bad'); });
+};
+
+/* ---------- 待确认: grouped by day and class, one tap per class / per day; exceptions per name ---------- */
+function pcGroups(rows) {
+  var days = [], byDay = {};
+  rows.forEach(function (r, i) {
+    if (!byDay[r.date]) { byDay[r.date] = { date: r.date, groups: [], by: {} }; days.push(byDay[r.date]); }
+    var D = byDay[r.date], k = r.date + '|' + (r.start || '') + '|' + (r.teacher || '');
+    if (!D.by[k]) { D.by[k] = { key: k, date: r.date, start: r.start, end: r.end, teacher: r.teacher, idx: [] }; D.groups.push(D.by[k]); }
+    D.by[k].idx.push(i);
+  });
+  return days;
+}
+function pcDefault(r) { return r.kind === 'missing' ? 'present' : r.status === 'absent' ? 'leave' : r.status === 'late' ? 'present' : r.status; }
+function pcCycle(r) {
+  if (r.kind === 'missing') return ['present', 'absent', 'closure'];
+  var d = pcDefault(r);
+  return d === 'leave' ? ['leave', 'present', 'void'] : d === 'closure' ? ['closure', 'void'] : [d, 'absent', 'void'];
+}
+function pcChoice(r) { return r.ch || pcDefault(r); }
+function pcGroupSummary(rows, g) {
+  var n = {}; g.idx.forEach(function (i) { var r = rows[i]; if (r.done) return; var c = pcChoice(r); n[c] = (n[c] || 0) + 1; });
+  return Object.keys(QC_LABEL).filter(function (k) { return n[k]; }).map(function (k) { return n[k] + ' ' + QC_LABEL[k]; }).join(' \u00B7 ');
+}
+function pcGroupHtml(rows, g) {
+  var open = g.idx.filter(function (i) { return !rows[i].done; }).length;
+  var chips = g.idx.map(function (i) {
+    var r = rows[i], c = pcChoice(r), nm = r.name || studentName(r.sid);
+    if (r.done) return '<span class="qc-chip qc-done">' + esc('\u2713 ' + nm + ' ' + r.done) + '</span>';
+    return '<button type="button" class="qc-chip qc-' + c + (c === pcDefault(r) ? '' : ' qc-chg') + '" data-pcs="' + i + '" title="' + esc((r.id || '未点名') + (r.notes ? ' \u00B7 ' + r.notes : '')) + '">' + esc((QC_ICON[c] || '') + nm) + '</button>';
+  }).join('');
+  var notes = g.idx.filter(function (i) { return rows[i].notes; }).map(function (i) { var r = rows[i]; return '<div class="note"><b>' + esc(r.name || '') + '</b> ' + esc(r.id || '') + ': ' + esc(r.notes) + '</div>'; }).join('');
+  var hasMiss = g.idx.some(function (i) { return rows[i].kind === 'missing' && !rows[i].done; });
+  var kind = g.idx.some(function (i) { return rows[i].kind === 'missing'; }) ? '<span class="b warn">未点名</span>' : '<span class="b info">planned</span>';
+  return '<div class="qc-card tsess ' + tcCls(g.teacher) + (open ? '' : ' qc-ok') + '" data-pcg="' + esc(g.key) + '"><div class="row"><b>' + esc(g.start || '') + (g.end ? '\u2013' + esc(g.end) : '') + '</b> ' + tchip(g.teacher) + ' ' + kind +
+    ' <a class="right qc-more" href="' + hashOf('rollcall', { date: g.date, start: g.start, teacher: g.teacher }) + '">详细点名</a></div><div class="qc-chips">' + chips + '</div>' +
+    (notes ? '<details><summary class="muted">记录备注</summary>' + notes + '</details>' : '') +
+    (open ? '<div class="row qc-acts"><button type="button" class="pri qc-go" data-pcgo="' + esc(g.key) + '"' + (g.busy ? ' disabled' : '') + '>' + (g.busy ? '保存中\u2026' : '确认这节：' + esc(pcGroupSummary(rows, g))) + '</button>' +
+      (hasMiss ? '<button type="button" data-pcno="' + esc(g.key) + '"' + (g.busy ? ' disabled' : '') + '>这节没上课</button>' : '') + '</div>' : '<div class="qc-state ok">\u2713 已确认</div>') +
+    (g.err ? '<div class="qc-state bad">' + esc(g.err) + '</div>' : '') + '</div>';
+}
+function pcDraw(root) {
+  var D = PC.D, rows = D.rows;
+  D.days = pcGroups(rows);
+  var np = rows.filter(function (r) { return r.kind === 'planned' && !r.done; }).length, nm = rows.filter(function (r) { return r.kind === 'missing' && !r.done; }).length;
+  var ng = 0; D.days.forEach(function (d) { d.groups.forEach(function (g) { if (g.idx.some(function (i) { return !rows[i].done; })) ng++; }); });
+  root.innerHTML = '<div class="card"><h2 style="margin:0">待确认 <small class="muted">' + pcOpen(rows) + ' 条 \u00B7 ' + ng + ' 节</small></h2>' +
+    '<p class="muted" style="margin:6px 0 0">按天、按节列出。名字已按原记录预选（未点名 = 出席，planned 请假 = 请假，planned 补课 = 补课）。先对 WhatsApp / 老师记录，只点要改的名字（出席 \u2192 缺席 \u2192 停课/作废），再按一节的「确认」或一天的「确认这天全部」。不按就不会保存。' +
+    ' Planned ' + np + '（' + esc(dw(D.from)) + ' 起）\u00B7 未点名 ' + nm + '（' + esc(dw(D.missed_from)) + ' 起）。</p>' +
+    '<div class="row" style="margin-top:6px"><a class="btn" href="#home">Back to Home</a> <button type="button" id="pc-reload">Reload</button></div></div>' +
+    (D.days.length ? D.days.map(function (d) {
+      var open = d.groups.filter(function (g) { return g.idx.some(function (i) { return !rows[i].done; }); }).length;
+      return '<div class="card" data-pcday="' + esc(d.date) + '"><div class="row"><h3 style="margin:0">' + esc(dw(d.date)) + ' <small class="muted">' + d.groups.length + ' 节</small></h3>' +
+        (open > 1 ? '<button type="button" class="right pc-dayall" data-pcday-go="' + esc(d.date) + '">确认这天全部 ' + open + ' 节</button>' : '') + '</div>' +
+        d.groups.map(function (g) { return pcGroupHtml(rows, g); }).join('') + '</div>';
+    }).join('') : '<div class="card"><p>Nothing to confirm \u2713</p></div>');
+}
+function pcFindGroup(key) { var out = null; (PC.D.days || []).forEach(function (d) { d.groups.forEach(function (g) { if (g.key === key) out = g; }); }); return out; }
+/** Pure-ish (tested): one group -> ordered write steps [{fn, args, rows:[i], label}] ; missing rows use the session roster */
+function pcSteps(rows, g, roster, opt) {
+  opt = opt || {};
+  var steps = [], miss = [], why = opt.why || '待确认: did not happen (Kyle 核对)';
+  g.idx.forEach(function (i) {
+    var r = rows[i]; if (r.done) return;
+    var c = opt.allClosure && r.kind === 'missing' ? 'closure' : pcChoice(r);
+    if (r.kind === 'missing') { miss.push({ i: i, c: c }); return; }
+    if (c === 'void') steps.push({ fn: 'voidRecord', args: ['Attendance_Events', r.id, why], rows: [i], label: '作废' });
+    else if (c === pcDefault(r)) steps.push({ fn: 'updateAttendanceEvent', args: [r.id, { record_state: 'confirmed' }], rows: [i], label: QC_LABEL[c] || c });
+    else if (c === 'present') steps.push({ fn: 'updateAttendanceEvent', args: [r.id, { status: r.status === 'makeup' ? 'makeup' : 'present', record_state: 'confirmed' }], rows: [i], label: '出席' });
+    else steps.push({ fn: 'updateAttendanceEvent', args: [r.id, { status: c === 'leave' ? 'absent' : c, record_state: 'confirmed' }], rows: [i], label: QC_LABEL[c] || c });
+  });
+  if (miss.length) {
+    var marks = [], idx = [];
+    var byS = {}; ((roster && roster.rows) || []).forEach(function (row) { byS[row.student_id] = row; });
+    miss.forEach(function (x) {
+      var r = rows[x.i], row = byS[r.sid] || { student_id: r.sid, expected: true, slot_start: r.start, slot_duration_h: '' };
+      var away = x.c === 'absent' || x.c === 'closure', a = row.slot_start || r.start, dur = num(row.slot_duration_h) || rcLessonH(row);
+      var m = { student_id: r.sid, status: x.c, regular_slot_id: row.regular_slot_id || '', slot_duration_h: row.slot_duration_h, session_start: row.session_start || row.slot_start || r.start,
+        arrive_time: away ? '' : a, leave_time: away ? '' : addHours(a, dur), duration_h: dur };
+      if (x.c === 'closure' && !opt.owe) m.makeup_owed_h = 0;
+      marks.push(m); idx.push(x.i);
+    });
+    steps.unshift({ fn: 'saveRollCall', args: [{ date: g.date, session_start: g.start, teacher: g.teacher, marks: marks }], rows: idx, label: '' });
+  }
+  return steps;
+}
+function pcRunGroup(root, g, opt) {
+  var rows = PC.D.rows;
+  g.busy = true; g.err = ''; pcDraw(root);
+  var needRoster = g.idx.some(function (i) { return rows[i].kind === 'missing' && !rows[i].done; });
+  var p = needRoster ? call('getRoster', g.date, g.start, g.teacher || '') : Promise.resolve(null);
+  return p.then(function (roster) {
+    var steps = pcSteps(rows, g, roster, opt), q = Promise.resolve();
+    steps.forEach(function (s) {
+      q = q.then(function () { return call.apply(null, [s.fn].concat(s.args)).then(function () { s.rows.forEach(function (i) { var r = rows[i]; r.done = s.label || QC_LABEL[(opt && opt.allClosure && r.kind === 'missing') ? 'closure' : pcChoice(r)]; }); }); });
+    });
+    return q;
+  }).then(function () { wrote(); g.busy = false; pcDraw(root); return true; }, function (e) { wrote(); g.busy = false; g.err = '没有全部保存：' + errMsg(e); pcDraw(root); toast('没保存：' + errMsg(e), 'bad'); return false; });
+}
+function pcAskVoid(rows, groups) {
+  var n = 0; groups.forEach(function (g) { g.idx.forEach(function (i) { if (!rows[i].done && pcChoice(rows[i]) === 'void') n++; }); });
+  if (!n) return Promise.resolve({ why: '' });
+  return modal({ title: '作废 ' + n + ' 条 planned 记录', ok: '确认', body: '<label class="f">原因（随作废保存）<input name="why" value="待确认：没上（Kyle 核对）"></label>' });
+}
+App.routes.confirm = function (root, ctx) {
+  root.onclick = function (ev) {
+    var t = ev.target && ev.target.closest ? ev.target.closest('button') : null;
+    if (!t) return;
+    var rows = PC.D && PC.D.rows;
+    if (t.id === 'pc-reload') { root.innerHTML = '<div class="loading">Loading\u2026</div>'; load(pcLoad()).then(function () { if (ctx.alive()) pcDraw(root); }); return; }
+    if (!rows) return;
+    if (t.hasAttribute('data-pcs')) {
+      var r = rows[+t.getAttribute('data-pcs')]; if (!r || r.done) return;
+      var cy = pcCycle(r), nx = cy[(cy.indexOf(pcChoice(r)) + 1) % cy.length];
+      if (nx === pcDefault(r)) delete r.ch; else r.ch = nx;
+      pcDraw(root); return;
+    }
+    if (t.hasAttribute('data-pcgo')) {
+      var g = pcFindGroup(t.getAttribute('data-pcgo')); if (!g || g.busy) return;
+      pcAskVoid(rows, [g]).then(function (d) { if (d) pcRunGroup(root, g, { why: d.why }); }); return;
+    }
+    if (t.hasAttribute('data-pcno')) {
+      var g2 = pcFindGroup(t.getAttribute('data-pcno')); if (!g2 || g2.busy) return;
+      modal({ title: dw(g2.date) + ' ' + g2.start + ' ' + g2.teacher + '：这节没上课', ok: '记为没上课', body: '<p class="muted">未点名的学生记为 closure（停课）。</p><label class="f">要补课吗？<select name="owe"><option value="0">不用补（中心放假 / 停课）</option><option value="1">要补（记欠补）</option></select></label>' })
+        .then(function (d) { if (d) pcRunGroup(root, g2, { allClosure: true, owe: d.owe === '1' }); }); return;
+    }
+    if (t.hasAttribute('data-pcday-go')) {
+      var day = (PC.D.days || []).filter(function (x) { return x.date === t.getAttribute('data-pcday-go'); })[0]; if (!day) return;
+      var gs = day.groups.filter(function (x) { return !x.busy && x.idx.some(function (i) { return !rows[i].done; }); });
+      pcAskVoid(rows, gs).then(function (d) {
+        if (!d) return;
+        var q = Promise.resolve(true);
+        gs.forEach(function (x) { q = q.then(function (ok) { return ok ? pcRunGroup(root, x, { why: d.why }) : false; }); });
+      });
+    }
+  };
+  var go = function () { return load(pcLoad()).then(function () { if (ctx.alive()) pcDraw(root); }); };
+  return App.boot ? go() : refreshBoot().then(go);
+};
+</script>
   <script>App.start();</script>
 </body>
 </html>
